@@ -14,7 +14,7 @@ from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import aiomysql
 import http_sfv
@@ -29,7 +29,7 @@ from http_message_signatures import (
     algorithms,
 )
 
-from app import blog, botverify, catalog, facts, legal, mcp, spoofing
+from app import blog, botverify, catalog, facts, legal, mcp, search, spoofing
 
 # The UA taxonomy lives in app.bots. identify_bot and KNOWN_BOTS are re-exported
 # here because both are part of this module's established import surface.
@@ -1131,6 +1131,7 @@ trips a honeypot, where its visit is recorded.
 - [AI catalog](https://goodbot-badbot.com/.well-known/ai-catalog.json): Agentic Resource Discovery manifest so registries can index the stats API
 - [MCP endpoint](https://goodbot-badbot.com/mcp): stateless Model Context Protocol server (revision 2026-07-28, POST only) exposing two read-only tools — `get_compliance_stats` and `check_bot`
 - [MCP server manifest](https://goodbot-badbot.com/.well-known/mcp-server): discovery manifest for the endpoint above, per draft-serra-mcp-discovery-uri (an individual Internet-Draft, not a ratified standard)
+- [Site search](https://goodbot-badbot.com/search?q=robots): plain full-text search over the blog and the grounding pages; queries are logged
 - [robots.txt](https://goodbot-badbot.com/robots.txt): the honeypot rules
 
 ### Calling the MCP endpoint
@@ -1331,6 +1332,28 @@ async def datenschutz():
 
 
 # ── Grounding pages ────────────────────────────────────────────────────────────
+
+# ── site search (measurement surface) ────────────────────────────────────────
+
+# A real search, advertised on the homepage and in llms.txt, so that using it
+# is a reasonable thing for a bot to do. Every request is logged, without the
+# meta-visit dedup: each query is its own signal. The query is normalised into
+# `/search?q=…` whichever parameter carried it, so stats can tell a bot that
+# used the advertised search ("found") from one that guessed a parameter on
+# some other path ("guessed", see search_guess_middleware).
+@app.api_route("/search", methods=["GET", "HEAD"])
+async def site_search(request: Request):
+    query = search.extract_search_query(request.query_params.multi_items())
+    path = "/search?" + urlencode({"q": query}) if query else "/search"
+    await log_visit(
+        app.state.db_pool, path, request.headers.get("user-agent", ""),
+        request.client.host, is_honeypot=False,
+        signature_status=request.state.signature_status,
+        method=request.method,
+    )
+    results = search.search(query, search.load_docs()) if query else []
+    return HTMLResponse(content=search.render_results_html(query, results))
+
 
 # Grounding pages are factual entity definitions (see app/facts.py). Unlike the
 # blog, reads ARE logged — they are a positive discovery signal, exactly like

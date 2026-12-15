@@ -229,6 +229,26 @@
     font-weight: 300;
   }
 
+  .site-search {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 1.5rem;
+    font-family: var(--mono);
+    font-size: 0.85rem;
+  }
+  .site-search label { color: var(--muted); }
+  .site-search input,
+  .site-search button {
+    font: inherit;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--muted);
+    padding: 0.4rem 0.6rem;
+  }
+  .site-search button { cursor: pointer; }
+
   /* STATS ROW */
   .stats-row {
     display: grid;
@@ -739,6 +759,11 @@
     Every crawler that visits them is logged as a violation.
     No guessing — just evidence.
   </p>
+  <form class="site-search" action="/search" method="get" role="search">
+    <label for="site-search-q">Search the blog and facts</label>
+    <input id="site-search-q" type="search" name="q" maxlength="200">
+    <button type="submit">Search</button>
+  </form>
 </section>
 
 <div class="stats-row">
