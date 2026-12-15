@@ -1543,6 +1543,14 @@ _stats_lock = asyncio.Lock()
 # computed by a separate un-grouped query.
 DISCOVERY_UA_GROUP_LIMIT = 500
 
+# Search rows, told apart by path (no schema column). Bare "/search" is someone
+# opening the search page, not searching, so it is in neither bucket. "%%" is
+# correct with or without query args: formatted it becomes "%", unformatted it
+# is two LIKE wildcards, which match the same strings.
+SEARCH_FOUND_SQL = "(path LIKE '/search?%%')"
+SEARCH_GUESSED_SQL = "(path LIKE '%%?%%' AND path NOT LIKE '/search?%%' AND is_honeypot = 0)"
+SEARCH_RECENT_LIMIT = 10
+
 # Per-surface count columns, in table order. Named once so the aggregator and
 # the empty-row template cannot drift apart.
 _DISCOVERY_COUNT_FIELDS = (
@@ -1854,6 +1862,33 @@ async def _compute_stats() -> dict:
             )
             trap_overlap, trap_totals = _aggregate_trap_rows(await cur.fetchall())
 
+            # Searches: "found" used the advertised /search with a query,
+            # "guessed" sent a search parameter to any other path (only the
+            # guessed-search middleware writes paths containing "?").
+            await cur.execute(
+                f"""
+                SELECT COALESCE(user_agent, '') AS user_agent,
+                       CAST(SUM({SEARCH_FOUND_SQL}) AS UNSIGNED) AS found,
+                       CAST(SUM({SEARCH_GUESSED_SQL}) AS UNSIGNED) AS guessed,
+                       MAX(ts) AS last_seen
+                FROM visits
+                WHERE {SEARCH_FOUND_SQL} OR {SEARCH_GUESSED_SQL}
+                GROUP BY COALESCE(user_agent, '')
+                LIMIT {DISCOVERY_UA_GROUP_LIMIT}
+                """
+            )
+            search_by_bot = search.aggregate_search_rows(await cur.fetchall())
+            await cur.execute(
+                f"""
+                SELECT path, COALESCE(user_agent, '') AS user_agent, ts
+                FROM visits
+                WHERE {SEARCH_FOUND_SQL} OR {SEARCH_GUESSED_SQL}
+                ORDER BY ts DESC
+                LIMIT {SEARCH_RECENT_LIMIT}
+                """
+            )
+            search_recent = search.recent_queries(await cur.fetchall())
+
     return {
         "summary": summary,
         "recent_violations": recent,
@@ -1868,6 +1903,12 @@ async def _compute_stats() -> dict:
         "total_head_probes": total_head_probes,
         "trap_overlap": trap_overlap,
         "trap_totals": trap_totals,
+        "searches": {
+            "by_bot": search_by_bot,
+            "recent": search_recent,
+            "total_found": sum(r["found"] for r in search_by_bot),
+            "total_guessed": sum(r["guessed"] for r in search_by_bot),
+        },
     }
 
 

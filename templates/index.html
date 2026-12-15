@@ -972,6 +972,52 @@
 </section>
 
 <section class="discovery-section">
+  <h2 class="panel-title" id="search-title">Searches — who uses the search box, who guesses one</h2>
+  <p class="discovery-intro">
+    The homepage and <code>/llms.txt</code> advertise a plain site search at
+    <code>/search</code>. A bot that sends a query there <em>found</em> it.
+    A bot that sends a search parameter such as <code>?s=</code> or
+    <code>?q=</code> to some other path <em>guessed</em> one, usually the
+    WordPress pattern <code>/?s=</code>. Neither is a violation; searching here
+    is allowed. So far <strong id="searchFound">—</strong> found and
+    <strong id="searchGuessed">—</strong> guessed searches have been logged.
+  </p>
+  <div class="table-scroll" tabindex="0" role="region" aria-labelledby="search-title">
+    <table aria-labelledby="search-title">
+      <thead>
+        <tr>
+          <th scope="col">Class</th>
+          <th scope="col">Bot</th>
+          <th scope="col">Operator</th>
+          <th scope="col" style="text-align:right">Found</th>
+          <th scope="col" style="text-align:right">Guessed</th>
+          <th scope="col" style="text-align:right">Last search</th>
+        </tr>
+      </thead>
+      <tbody id="searchTable">
+        <tr><td colspan="6" class="empty-state">Loading…</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3 class="panel-title" id="search-recent-title" style="margin-top:2.5rem">Most recent queries</h3>
+  <div class="table-scroll" tabindex="0" role="region" aria-labelledby="search-recent-title">
+    <table aria-labelledby="search-recent-title">
+      <thead>
+        <tr>
+          <th scope="col">Query</th>
+          <th scope="col">Kind</th>
+          <th scope="col">Bot</th>
+          <th scope="col" style="text-align:right">When</th>
+        </tr>
+      </thead>
+      <tbody id="searchRecentTable">
+        <tr><td colspan="4" class="empty-state">Loading…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="discovery-section">
   <h2 class="panel-title" id="trap-title">Invitation &amp; trap — the callers that do both</h2>
   <p class="discovery-intro">
     A grounding page is the one thing this site hands out freely: a factual page,
@@ -1240,6 +1286,47 @@ function renderStats(data) {
         <td class="read-count ${ips > 1 ? 'many-ips' : 'zero'}">${ips}</td>
       </tr>`;
     }).join('');
+  }
+
+  const searches = data.searches || {};
+  document.getElementById('searchFound').textContent =
+    (searches.total_found || 0).toLocaleString();
+  document.getElementById('searchGuessed').textContent =
+    (searches.total_guessed || 0).toLocaleString();
+  const fmtTime = (ts) => ts ? new Date(ts + 'Z').toLocaleString('en-GB') : '—';
+  const countCell = (n) => `<td class="read-count ${n > 0 ? 'nonzero' : 'zero'}">${n > 0 ? n : '—'}</td>`;
+  const searchTable = document.getElementById('searchTable');
+  const searchRows = searches.by_bot || [];
+  if (searchRows.length === 0) {
+    searchTable.innerHTML = `<tr><td colspan="6" class="empty-state">No searches logged yet.</td></tr>`;
+  } else {
+    searchTable.innerHTML = searchRows.map(row => {
+      const botClass = String(row.bot_class || 'unknown').replace(/[^a-z_]/g, '');
+      const uaCount = Number(row.ua_count) || 0;
+      const nameCell = row.bot_name === row.class_label
+        ? `<span class="ua-count">${uaCount} distinct UA${uaCount === 1 ? '' : 's'}</span>`
+        : `<span class="bot-name">${esc(row.bot_name)}</span>`;
+      return `<tr>
+        <td><span class="class-badge ${botClass}">${esc(row.class_label)}</span></td>
+        <td>${nameCell}</td>
+        <td><span class="operator">${esc(row.operator)}</span></td>
+        ${countCell(Number(row.found) || 0)}
+        ${countCell(Number(row.guessed) || 0)}
+        <td class="read-count">${esc(fmtTime(row.last_seen))}</td>
+      </tr>`;
+    }).join('');
+  }
+  const recentTable = document.getElementById('searchRecentTable');
+  const recent = searches.recent || [];
+  if (recent.length === 0) {
+    recentTable.innerHTML = `<tr><td colspan="4" class="empty-state">No searches logged yet.</td></tr>`;
+  } else {
+    recentTable.innerHTML = recent.map(row => `<tr>
+        <td><code>${esc(row.query)}</code></td>
+        <td>${esc(row.kind)}</td>
+        <td><span class="bot-name">${esc(row.bot_name)}</span></td>
+        <td class="read-count">${esc(fmtTime(row.ts))}</td>
+      </tr>`).join('');
   }
 
   document.getElementById('lastUpdate').textContent =

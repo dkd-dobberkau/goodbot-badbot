@@ -13,6 +13,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from urllib.parse import parse_qsl, urlsplit
 
+from app.bots import (
+    CLASS_BROWSER_UA, CLASS_LABELS, CLASS_ORDER, CLASS_SELF, CLASS_UNKNOWN, classify_ua,
+)
+
 # Order is priority: `s` is WordPress's parameter and the one probes guess most.
 SEARCH_PARAMS: tuple[str, ...] = ("s", "q", "search", "query")
 MAX_QUERY_LEN = 200
@@ -85,3 +89,52 @@ def render_results_html(query: str | None, results: list[Doc]) -> str:
         )
         body = f"<p>{len(results)} result(s) for “{value}”:</p><ul>{items}</ul>"
     return blog._page("Search", f"<h1>Search</h1>{form}{body}")
+
+
+# ── stats ────────────────────────────────────────────────────────────────────
+
+# Same taxonomy as the Discovery Reads table: one row per named bot, one row
+# each for the anonymous classes, our own probes dropped.
+_COLLAPSED_CLASSES = frozenset({CLASS_BROWSER_UA, CLASS_UNKNOWN})
+
+
+def aggregate_search_rows(rows: list[dict]) -> list[dict]:
+    """Fold per-user-agent found/guessed counts into classified display rows."""
+    grouped: dict[tuple[str, str, str], dict] = {}
+    for row in rows:
+        ua_class, name, operator = classify_ua(row.get("user_agent") or "")
+        if ua_class == CLASS_SELF:
+            continue
+        if ua_class in _COLLAPSED_CLASSES:
+            name, operator = CLASS_LABELS[ua_class], "—"
+        entry = grouped.setdefault((ua_class, name, operator), {
+            "bot_class": ua_class, "class_label": CLASS_LABELS[ua_class],
+            "bot_name": name, "operator": operator,
+            "ua_count": 0, "found": 0, "guessed": 0, "last_seen": None,
+        })
+        entry["ua_count"] += 1
+        entry["found"] += int(row.get("found") or 0)
+        entry["guessed"] += int(row.get("guessed") or 0)
+        last_seen = row.get("last_seen")
+        if last_seen is not None and (entry["last_seen"] is None or last_seen > entry["last_seen"]):
+            entry["last_seen"] = last_seen
+    return sorted(grouped.values(), key=lambda e: (
+        CLASS_ORDER.index(e["bot_class"]), -(e["found"] + e["guessed"]), e["bot_name"]))
+
+
+def recent_queries(rows: list[dict]) -> list[dict]:
+    """Recent search rows as (query, found|guessed, bot); empty searches dropped."""
+    out = []
+    for row in rows:
+        path = row.get("path") or ""
+        query = query_from_path(path)
+        ua_class, name, _ = classify_ua(row.get("user_agent") or "")
+        if query is None or ua_class == CLASS_SELF:
+            continue
+        out.append({
+            "query": query,
+            "kind": "found" if path.startswith("/search?") else "guessed",
+            "bot_name": name,
+            "ts": row.get("ts"),
+        })
+    return out

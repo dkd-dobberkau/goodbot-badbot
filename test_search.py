@@ -45,6 +45,28 @@ def main() -> int:
     check("load_docs_urls",
           all(d.url.startswith(("/blog/", "/facts/")) for d in loaded), True)
 
+    gpt_a = "Mozilla/5.0 (compatible; GPTBot/1.2)"
+    gpt_b = "Mozilla/5.0 (compatible; GPTBot/1.3)"
+    self_ua = "goodbot-badbot-deploy-check/1.0"
+    agg = search.aggregate_search_rows([
+        {"user_agent": gpt_a, "found": 1, "guessed": 0, "last_seen": "2026-12-01"},
+        {"user_agent": gpt_b, "found": 0, "guessed": 2, "last_seen": "2026-12-02"},
+        {"user_agent": self_ua, "found": 5, "guessed": 5, "last_seen": "2026-12-03"},
+    ])
+    check("aggregate_groups",
+          [(r["bot_name"], r["found"], r["guessed"], r["ua_count"], r["last_seen"]) for r in agg],
+          [("GPTBot", 1, 2, 2, "2026-12-02")])
+    check("aggregate_drops_self", any(r["bot_name"] == "Self-test" for r in agg), False)
+
+    recent = search.recent_queries([
+        {"path": "/search?q=a", "user_agent": gpt_a, "ts": "t1"},
+        {"path": "/?s=b", "user_agent": gpt_a, "ts": "t2"},
+        {"path": "/search", "user_agent": gpt_a, "ts": "t3"},
+        {"path": "/search?q=c", "user_agent": self_ua, "ts": "t4"},
+    ])
+    check("recent_kinds", [(r["query"], r["kind"], r["bot_name"]) for r in recent],
+          [("a", "found", "GPTBot"), ("b", "guessed", "GPTBot")])
+
     print(f"\n{'OK' if failures == 0 else 'FAILED'}: {failures} failure(s)")
     return 1 if failures else 0
 
