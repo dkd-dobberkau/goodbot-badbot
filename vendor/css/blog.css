@@ -271,6 +271,39 @@ header {
 .catalog .claims { margin: 0; padding-left: 1rem; }
 .catalog .claims li { margin-bottom: 0.3rem; }
 
+/* SEARCH */
+.site-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 1.5rem;
+  font-family: var(--mono);
+  font-size: 0.85rem;
+}
+.site-search label { color: var(--muted); }
+.site-search input,
+.site-search button {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--muted);
+  padding: 0.4rem 0.6rem;
+}
+.site-search input { flex: 1 1 14rem; max-width: 24rem; }
+.site-search button { cursor: pointer; }
+.site-search button:hover { border-color: var(--text); }
+/* .article ul indents every list; results line up with the heading instead. */
+.article .search-results { margin-left: 0; }
+.search-count {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.8rem;
+  margin-bottom: 0;
+}
+
 /* POST INDEX */
 .post-list { list-style: none; margin: 0; padding: 0; }
 

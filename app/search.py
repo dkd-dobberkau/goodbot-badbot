@@ -28,6 +28,8 @@ class Doc:
     url: str
     title: str
     text: str
+    summary: str = ""
+    kind: str = ""  # "Blog" or "Fact", shown on the results page
 
 
 def extract_search_query(params: Iterable[tuple[str, str]]) -> str | None:
@@ -54,9 +56,11 @@ def load_docs() -> list[Doc]:
     global _DOCS
     if _DOCS is None:
         from app import blog, facts
-        docs = [Doc(f"/blog/{p.slug}", p.title, blog.parse_frontmatter(p.md)[1])
+        docs = [Doc(f"/blog/{p.slug}", p.title, blog.parse_frontmatter(p.md)[1],
+                    p.summary, "Blog")
                 for p in blog.list_posts()]
-        docs += [Doc(f"/facts/{f.slug}", f.title, blog.parse_frontmatter(f.md)[1])
+        docs += [Doc(f"/facts/{f.slug}", f.title, blog.parse_frontmatter(f.md)[1],
+                     f.summary, "Fact")
                  for f in facts.list_facts()]
         _DOCS = docs
     return _DOCS
@@ -70,12 +74,13 @@ def search(query: str, docs: list[Doc]) -> list[Doc]:
 
 
 def render_results_html(query: str | None, results: list[Doc]) -> str:
+    """Results page in the blog's layout (blog.css styles every class used)."""
     from app import blog
     value = _html.escape(query or "", quote=True)
     form = (
-        '<form action="/search" method="get" role="search">'
-        '<label for="q">Search this site</label> '
-        f'<input id="q" type="search" name="q" value="{value}" maxlength="{MAX_QUERY_LEN}"> '
+        '<form class="site-search" action="/search" method="get" role="search">'
+        '<label for="q">Search the blog and facts</label>'
+        f'<input id="q" type="search" name="q" value="{value}" maxlength="{MAX_QUERY_LEN}">'
         '<button type="submit">Search</button></form>'
     )
     if query is None:
@@ -83,12 +88,21 @@ def render_results_html(query: str | None, results: list[Doc]) -> str:
     elif not results:
         body = f'<p class="empty">No results for “{value}”.</p>'
     else:
-        items = "".join(
-            f'<li><a href="{_html.escape(d.url, quote=True)}">{_html.escape(d.title)}</a></li>'
+        rows = "".join(
+            '<li class="post-link">'
+            f'<a href="{_html.escape(d.url, quote=True)}">'
+            f'<span class="post-title">{_html.escape(d.title)}</span></a>'
+            f'<div class="post-meta">{_html.escape(d.kind)}</div>'
+            + (f'<p class="post-summary">{_html.escape(d.summary)}</p>' if d.summary else "")
+            + "</li>"
             for d in results
         )
-        body = f"<p>{len(results)} result(s) for “{value}”:</p><ul>{items}</ul>"
-    return blog._page("Search", f"<h1>Search</h1>{form}{body}")
+        noun = "result" if len(results) == 1 else "results"
+        body = (f'<p class="search-count">{len(results)} {noun} for “{value}”</p>'
+                f'<ul class="post-list search-results">{rows}</ul>')
+    content = (f'<main class="article" id="main"><h1 class="article-title">Search</h1>'
+               f"{form}{body}</main>")
+    return blog._page("Search", content)
 
 
 # ── stats ────────────────────────────────────────────────────────────────────

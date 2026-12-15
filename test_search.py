@@ -40,7 +40,16 @@ def main() -> int:
     check("render_escapes_query", ("&lt;xss-probe&gt;" in page, "<xss-probe>" in page), (True, False))
     check("render_has_form", 'name="q"' in search.render_results_html(None, []), True)
 
+    styled = search.render_results_html(
+        "robots", [Doc("/facts/x", "Robots", "body", summary="A <short> summary", kind="Fact")])
+    check("render_uses_article_main", '<main class="article" id="main">' in styled, True)
+    check("render_uses_post_list", 'class="post-list search-results"' in styled, True)
+    check("render_shows_kind", '<div class="post-meta">Fact</div>' in styled, True)
+    check("render_escapes_summary", "A &lt;short&gt; summary" in styled, True)
+
     loaded = search.load_docs()
+    check("load_docs_has_summaries", any(d.summary for d in loaded), True)
+    check("load_docs_kinds", {d.kind for d in loaded}, {"Blog", "Fact"})
     check("load_docs_nonempty", len(loaded) > 0, True)
     check("load_docs_urls",
           all(d.url.startswith(("/blog/", "/facts/")) for d in loaded), True)
