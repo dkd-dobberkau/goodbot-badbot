@@ -594,6 +594,39 @@ async def _verify_request_signature(request: Request) -> str | None:
     return "failed"
 
 
+def _is_self_logging(path: str) -> bool:
+    """Paths whose own route already logs the visit (without its query)."""
+    if path in SELF_LOGGING_PATHS or path.startswith(CATALOG_DISCOVERY_PREFIXES):
+        return True
+    return any(path == hp or path.startswith(hp + "/") for hp in HONEYPOT_PATHS)
+
+
+# Guessed searches: a search parameter (?s=, ?q=, …) sent to a path that is not
+# the advertised /search, e.g. WordPress-style /?s=. Logged with the raw query
+# string so stats can separate them from /search use. Paths that log
+# themselves are skipped so no request becomes two rows. Declared before
+# signature_verification_middleware so it runs inside it and
+# request.state.signature_status is already set. Logging must never cost the
+# visitor the response, hence the broad except.
+@app.middleware("http")
+async def search_guess_middleware(request: Request, call_next):
+    path = request.url.path
+    if (search.extract_search_query(request.query_params.multi_items())
+            and not _is_self_logging(path)):
+        try:
+            await log_visit(
+                app.state.db_pool, f"{path}?{request.url.query}",
+                request.headers.get("user-agent", ""),
+                request.client.host if request.client else "unknown",
+                is_honeypot=False,
+                signature_status=getattr(request.state, "signature_status", None),
+                method=request.method,
+            )
+        except Exception:
+            logging.getLogger(__name__).exception("logging a guessed search failed")
+    return await call_next(request)
+
+
 # Declared before rate_limit_middleware so rate_limit wraps it from outside —
 # a 429 short-circuits BEFORE we spend a possible JWKS fetch on a request the
 # server is about to reject anyway.
@@ -1409,6 +1442,13 @@ CATALOG_DISCOVERY_PATHS = (
     "/facts", "/bots", "/api/bots",
 )
 CATALOG_DISCOVERY_PREFIXES = ("/facts/",)
+# Every path whose route logs its own visit; the guessed-search middleware
+# skips these (and CATALOG_DISCOVERY_PREFIXES and honeypots) to avoid a
+# second row for one request.
+SELF_LOGGING_PATHS = frozenset({
+    "/robots.txt", "/sitemap.xml", "/feed.xml", "/search",
+    *CATALOG_DISCOVERY_PATHS, *MCP_MANIFEST_PATHS,
+})
 # Longer than the stats cache: the catalog is several aggregate queries and
 # nobody polls it.
 CATALOG_TTL_S = 60

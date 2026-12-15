@@ -69,6 +69,40 @@ def main_() -> int:
     check("llms_mentions_search", "/search" in main.LLMS_TXT, True)
     check("index_has_form", 'action="/search"' in client.get("/", headers=UA).text, True)
 
+    # ── guessed searches (middleware) ──
+    resp, rows = rows_for("GET", "/?s=wp")
+    check("guess_root", rows, [("/?s=wp", False, "GET")])
+
+    resp, rows = rows_for("GET", "/wp-search.php?search=x")
+    check("guess_unknown_path", rows, [("/wp-search.php?search=x", False, "GET")])
+
+    resp, rows = rows_for("GET", "/?page=2")
+    check("no_guess_without_param", rows, [])
+
+    main._visit_dedup.clear()
+    resp, rows = rows_for("GET", "/llms.txt?q=x")
+    check("no_double_llms", rows, [("/llms.txt", False, "GET")])
+
+    resp, rows = rows_for("GET", "/honeypot/a?s=x")
+    check("no_double_honeypot", [r[1] for r in rows], [True])
+
+    main._visit_dedup.clear()
+    resp, rows = rows_for("GET", "/facts/goodbot-badbot?q=x")
+    check("no_double_facts", [r[0] for r in rows], ["/facts/goodbot-badbot"])
+
+    resp, rows = rows_for("GET", "/search?q=x")
+    check("no_double_search", len(rows), 1)
+
+    async def failing_log_visit(pool, path, ua, ip, is_honeypot=False, signature_status=None,
+                                method=None):
+        if "?" in path:
+            raise RuntimeError("db down")
+
+    main.log_visit = failing_log_visit
+    resp = client.get("/?s=x", headers=UA)
+    check("middleware_survives_log_error", resp.status_code, 200)
+    main.log_visit = fake_log_visit
+
     print(f"\n{total - failures}/{total} passed")
     return 0 if failures == 0 else 1
 
