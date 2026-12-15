@@ -80,6 +80,9 @@ RATE_LIMIT_RULES = (
     ("/training-data-forbidden", 30),
     ("/no-ai-allowed",          30),
     ("/robots-test",            30),
+    # Searches are never deduplicated (each query is a signal), so this is
+    # the only thing bounding how fast one client can add rows.
+    ("/search",                 30),
 )
 
 SITE_BASE_URL = "https://goodbot-badbot.com"
@@ -594,6 +597,10 @@ async def _verify_request_signature(request: Request) -> str | None:
     return "failed"
 
 
+GUESSED_SEARCH_RATE_KEY = "guessed-search"
+GUESSED_SEARCH_RATE_LIMIT = 30
+
+
 def _is_self_logging(path: str) -> bool:
     """Paths whose own route already logs the visit (without its query)."""
     if path in SELF_LOGGING_PATHS or path.startswith(CATALOG_DISCOVERY_PREFIXES):
@@ -611,13 +618,16 @@ def _is_self_logging(path: str) -> bool:
 @app.middleware("http")
 async def search_guess_middleware(request: Request, call_next):
     path = request.url.path
+    ip = request.client.host if request.client else "unknown"
+    # Over the limit the row is skipped, not the request: this middleware never
+    # changes a response, and a flood of /?s= must not fill the table.
     if (search.extract_search_query(request.query_params.multi_items())
-            and not _is_self_logging(path)):
+            and not _is_self_logging(path)
+            and _rate_check((ip, GUESSED_SEARCH_RATE_KEY), GUESSED_SEARCH_RATE_LIMIT)):
         try:
             await log_visit(
                 app.state.db_pool, f"{path}?{request.url.query}",
-                request.headers.get("user-agent", ""),
-                request.client.host if request.client else "unknown",
+                request.headers.get("user-agent", ""), ip,
                 is_honeypot=False,
                 signature_status=getattr(request.state, "signature_status", None),
                 method=request.method,
@@ -1164,7 +1174,7 @@ trips a honeypot, where its visit is recorded.
 - [AI catalog](https://goodbot-badbot.com/.well-known/ai-catalog.json): Agentic Resource Discovery manifest so registries can index the stats API
 - [MCP endpoint](https://goodbot-badbot.com/mcp): stateless Model Context Protocol server (revision 2026-07-28, POST only) exposing two read-only tools — `get_compliance_stats` and `check_bot`
 - [MCP server manifest](https://goodbot-badbot.com/.well-known/mcp-server): discovery manifest for the endpoint above, per draft-serra-mcp-discovery-uri (an individual Internet-Draft, not a ratified standard)
-- [Site search](https://goodbot-badbot.com/search?q=robots): plain full-text search over the blog and the grounding pages; queries are logged
+- [Site search](https://goodbot-badbot.com/search): plain full-text search over the blog and the grounding pages; pass the query as `q`; queries are logged
 - [robots.txt](https://goodbot-badbot.com/robots.txt): the honeypot rules
 
 ### Calling the MCP endpoint
@@ -1547,8 +1557,14 @@ DISCOVERY_UA_GROUP_LIMIT = 500
 # opening the search page, not searching, so it is in neither bucket. "%%" is
 # correct with or without query args: formatted it becomes "%", unformatted it
 # is two LIKE wildcards, which match the same strings.
-SEARCH_FOUND_SQL = "(path LIKE '/search?%%')"
-SEARCH_GUESSED_SQL = "(path LIKE '%%?%%' AND path NOT LIKE '/search?%%' AND is_honeypot = 0)"
+# HEAD is a link check, not a search, so it is in neither bucket (the same
+# reasoning as is_read in the discovery stats).
+_SEARCH_IS_READ_SQL = "(method IS NULL OR method <> 'HEAD')"
+SEARCH_FOUND_SQL = f"(path LIKE '/search?%%' AND {_SEARCH_IS_READ_SQL})"
+SEARCH_GUESSED_SQL = (
+    f"(path LIKE '%%?%%' AND path NOT LIKE '/search?%%' AND is_honeypot = 0 "
+    f"AND {_SEARCH_IS_READ_SQL})"
+)
 SEARCH_RECENT_LIMIT = 10
 
 # Per-surface count columns, in table order. Named once so the aggregator and
@@ -1874,10 +1890,20 @@ async def _compute_stats() -> dict:
                 FROM visits
                 WHERE {SEARCH_FOUND_SQL} OR {SEARCH_GUESSED_SQL}
                 GROUP BY COALESCE(user_agent, '')
+                ORDER BY COUNT(*) DESC, last_seen DESC
                 LIMIT {DISCOVERY_UA_GROUP_LIMIT}
                 """
             )
             search_by_bot = search.aggregate_search_rows(await cur.fetchall())
+            # Totals un-grouped, like the discovery totals, so a UA-randomising
+            # scanner pushing the grouped query into its LIMIT cannot shrink them.
+            await cur.execute(
+                f"SELECT CAST(COALESCE(SUM({SEARCH_FOUND_SQL}), 0) AS UNSIGNED) AS found, "
+                f"       CAST(COALESCE(SUM({SEARCH_GUESSED_SQL}), 0) AS UNSIGNED) AS guessed "
+                f"FROM visits WHERE ({SEARCH_FOUND_SQL} OR {SEARCH_GUESSED_SQL}) {self_ua_filter}",
+                self_ua_values,
+            )
+            search_totals = await cur.fetchone()
             await cur.execute(
                 f"""
                 SELECT path, COALESCE(user_agent, '') AS user_agent, ts
@@ -1906,8 +1932,8 @@ async def _compute_stats() -> dict:
         "searches": {
             "by_bot": search_by_bot,
             "recent": search_recent,
-            "total_found": sum(r["found"] for r in search_by_bot),
-            "total_guessed": sum(r["guessed"] for r in search_by_bot),
+            "total_found": int(search_totals["found"]),
+            "total_guessed": int(search_totals["guessed"]),
         },
     }
 

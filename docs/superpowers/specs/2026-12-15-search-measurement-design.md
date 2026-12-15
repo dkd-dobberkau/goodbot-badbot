@@ -76,8 +76,11 @@ without having seen the form.
 
 ## My calls (correct me if wrong)
 
-- Searches are not deduplicated: every query is its own signal, and the
-  existing rate limit protects the table.
+- Searches are not deduplicated: every query is its own signal. A rate
+  limit of 30 per minute per IP protects the table: `/search` answers 429
+  above it, and guessed searches above it are simply not logged.
+- HEAD requests are logged but counted in neither bucket. They check a link;
+  they do not search.
 - The dashboard shows the raw query text, HTML-escaped. It comes from
   bots, but it could come from a person. If that is a privacy concern,
   show only the counts.

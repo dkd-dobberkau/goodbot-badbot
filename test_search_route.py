@@ -103,6 +103,22 @@ def main_() -> int:
     check("middleware_survives_log_error", resp.status_code, 200)
     main.log_visit = fake_log_visit
 
+    # ── review fixes ──
+    check("llms_links_bare_search", "/search?q=" in main.LLMS_TXT, False)
+
+    main._rate_windows.clear()
+    logged.clear()
+    codes = [client.get(f"/search?q=flood{i}", headers=UA).status_code for i in range(31)]
+    check("search_rate_limited 31st is 429", codes[-1], 429)
+    check("search_rate_limited logs 30", len(logged), 30)
+
+    main._rate_windows.clear()
+    logged.clear()
+    codes = [client.get(f"/?s=flood{i}", headers=UA).status_code for i in range(31)]
+    check("guess_rate_limited never blocks", set(codes), {200})
+    check("guess_rate_limited logs 30", len(logged), 30)
+    main._rate_windows.clear()
+
     print(f"\n{total - failures}/{total} passed")
     return 0 if failures == 0 else 1
 
